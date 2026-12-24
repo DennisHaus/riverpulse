@@ -1,125 +1,208 @@
 <!doctype html>
-<html lang="de-CH">
+<html lang="en">
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Linthebene: Pegel und Gelände</title>
-  <meta name="description" content="Live-Pegel, Niederschlag und Querprofile der Linthebene auf Basis von swisstopo-, BAFU- und MeteoSchweiz-Daten.">
-  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><path d='M4 20h24' stroke='%231C6E8C' stroke-width='3'/><path d='M10 12h12l-6 7z' fill='%231C6E8C'/></svg>">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,400..700&display=swap">
-  <link rel="stylesheet" href="style.css">
-  <script src="config.js"></script>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>River Pulse – Riverbank Erosion Simulator</title>
+  <meta name="description" content="Particle simulation of riverbank erosion and river deposition, from the stream table to the valley floor.">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32'/%3E%3Cpath d='M0 20C8 8 14 8 18 16S26 24 32 12' fill='none' stroke='%2373d9eb' stroke-width='6'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="./style.css">
+  <script type="importmap">
+  { "imports": { "three": "./vendor/three.module.min.js" } }
+  </script>
 </head>
 <body>
-  <header class="bar">
-    <div class="brand">
-      <h1 id="title">Linthebene</h1>
-      <p class="sub"><span id="built">Daten werden geladen</span><span id="demo-flag" class="demo" hidden>Demodaten</span></p>
-    </div>
-    <div class="clock" role="group" aria-label="Zeitpunkt">
-      <div class="clock-read">
-        <span id="time-mode" class="mode">Live-Stand</span>
-        <output id="time-label" for="time">–</output>
-      </div>
-      <input id="time" type="range" aria-label="Zeitpunkt wählen">
-      <div class="clock-buttons">
-        <button id="btn-live" type="button" aria-pressed="true">Live</button>
-        <button id="btn-play" type="button" aria-pressed="false">Abspielen</button>
-        <label class="select">
-          <span class="visually-hidden">Zeitraum</span>
-          <select id="range-days">
-            <option value="7">7 Tage</option>
-            <option value="30">30 Tage</option>
-          </select>
-        </label>
-      </div>
-    </div>
-  </header>
+  <main id="app">
 
-  <div id="notice" class="notice" role="status" hidden></div>
-
-  <main class="layout">
-    <aside class="panel left" aria-label="Messstationen">
-      <section>
-        <h2>Pegel und Abfluss</h2>
-        <div id="station-list" class="list"></div>
-        <p class="source">BAFU, Hydrologische Beobachtungen. Live-Werte sind ungeprüft.</p>
-      </section>
-      <section>
-        <h2>Niederschlag</h2>
-        <div id="meteo-list" class="list"></div>
-      </section>
-    </aside>
-
-    <section class="stage" aria-label="Karte und 3D-Modell">
-      <div class="stage-bar">
-        <div class="seg" role="group" aria-label="Ansicht">
-          <button type="button" data-view="map" aria-pressed="true">2D-Plan</button>
-          <button type="button" data-view="3d" aria-pressed="false">3D-Modell</button>
-        </div>
-        <div id="legend2d" class="legend">
-          <span><i class="fb ok"></i>Freibord über 1 m</span>
-          <span><i class="fb warn"></i>unter 1 m</span>
-          <span><i class="fb crit"></i>unter 30 cm</span>
-          <span><i class="fb over"></i>über Uferkrone</span>
-        </div>
-        <span id="pc-stats" class="stats"></span>
-      </div>
-      <div id="tools3d" class="tools" hidden>
-        <div class="seg" role="group" aria-label="Einfärbung der Punktwolke">
-          <button type="button" data-mode="0" aria-pressed="true">Orthofoto</button>
-          <button type="button" data-mode="1" aria-pressed="false">Klassen</button>
-          <button type="button" data-mode="2" aria-pressed="false">Intensität</button>
-          <button type="button" data-mode="3" aria-pressed="false">Höhe</button>
-        </div>
-        <label class="slider">Punktgrösse <input id="pt-size" type="range" min="0.4" max="2.5" step="0.1" value="1"></label>
-        <label class="slider">Überhöhung <input id="exag" type="range" min="1" max="6" step="0.5" value="2"> <output id="exag-out">2×</output></label>
-        <button id="btn-home" type="button" class="ghost">Ganze Ebene zeigen</button>
-        <div id="class-legend" class="class-legend" hidden></div>
-      </div>
-      <div id="map" class="view"></div>
-      <div id="three" class="view" hidden></div>
+    <section id="viewer">
+      <div id="hint" class="overlay-box"></div>
+      <div id="clock" class="overlay-box"><b id="clockTime">0 h</b><span id="clockFlow"></span></div>
+      <div id="legends"></div>
+      <div id="sectionPanel"><canvas id="sectionCanvas"></canvas></div>
     </section>
 
-    <aside class="panel right" aria-label="Gewähltes Querprofil">
-      <div id="details"></div>
-    </aside>
-
-    <section class="profiles" aria-label="Querprofil und Längenprofil">
-      <div class="profiles-bar">
-        <label class="select">
-          <span class="visually-hidden">Abschnitt</span>
-          <select id="reach"></select>
-        </label>
-        <div class="stepper">
-          <button id="prev" type="button" aria-label="Profil flussaufwärts">‹</button>
-          <span id="prof-label">–</span>
-          <button id="next" type="button" aria-label="Profil flussabwärts">›</button>
-        </div>
-        <div class="seg" role="group" aria-label="Ausschnitt">
-          <button type="button" data-zoom="channel" aria-pressed="true">Gerinne</button>
-          <button type="button" data-zoom="full" aria-pressed="false">Ganzes Profil</button>
-        </div>
-        <label class="check"><input id="opt-dsm" type="checkbox" checked> Bäume und Bauten</label>
-        <p class="key">
-          <span><i class="k earth"></i>Gelände</span>
-          <span><i class="k veg"></i>Oberfläche</span>
-          <span><i class="k bed"></i>Sohle BAFU</span>
-          <span><i class="k water"></i>Wasserspiegel</span>
+    <aside id="interface">
+      <header>
+        <div class="eyebrow">© ETH Zurich</div>
+        <h1>RIVER<br>PULSE</h1>
+        <p class="description">
+          A particle simulation of riverbank erosion and river deposition, from
+          the stream table to the valley floor. For design exploration and
+          research, not for hazard assessment.<br><br>
+          developed at Professur Voser, Institute for Landscape and Urban
+          Studies, ETH Zurich, 2026
         </p>
-      </div>
-      <canvas id="section" aria-label="Querprofil"></canvas>
-      <canvas id="long" aria-label="Längenprofil, klicken um ein Profil zu wählen"></canvas>
-    </section>
+        <button id="openDescription" class="toolbar-button" type="button">READ ME</button>
+      </header>
+
+      <section class="controls">
+        <div class="button-row">
+          <button id="playButton" type="button">PLAY</button>
+          <button id="resetButton" type="button">RESET</button>
+        </div>
+
+        <details open>
+          <summary>RIVER AND SCALE</summary>
+          <div class="details-body" id="panelReach"></div>
+        </details>
+        <details>
+          <summary>DISCHARGE AND SUPPLY</summary>
+          <div class="details-body" id="panelFlow"></div>
+        </details>
+        <details>
+          <summary>SEDIMENT AND BANKS</summary>
+          <div class="details-body" id="panelSediment"></div>
+        </details>
+        <details open>
+          <summary>DESIGN INTERVENTIONS</summary>
+          <div class="details-body" id="panelDesign"></div>
+        </details>
+        <details>
+          <summary>DISPLAY</summary>
+          <div class="details-body" id="panelDisplay"></div>
+        </details>
+        <details>
+          <summary>TERRAIN IMPORT / EXPORT</summary>
+          <div class="details-body" id="panelTerrain"></div>
+        </details>
+
+        <div class="button-row">
+          <div class="timeline">
+            <div class="timeline-heading">
+              <span>SIMULATION HISTORY</span><span id="timelineTime">LIVE</span>
+            </div>
+            <input id="timeline" type="range" min="0" max="0" step="1" value="0" disabled aria-label="Simulation history">
+            <div class="timeline-note">DRAG TO LOOK BACK · PLAY CONTINUES FROM THE LATEST STATE</div>
+          </div>
+
+          <div class="sediment">
+            <div class="timeline-heading"><span>SEDIMENT BALANCE</span></div>
+            <dl id="balance"></dl>
+          </div>
+          <div class="sediment">
+            <div class="timeline-heading"><span>RIVER SPACE</span></div>
+            <dl id="space"></dl>
+          </div>
+        </div>
+      </section>
+
+      <div id="dropZone" role="button" tabindex="0">DROP TERRAIN HERE<span>STL / PLY / OBJ / ASC / XYZ</span></div>
+      <input id="fileInput" type="file" accept=".ply,.stl,.obj,.asc,.xyz,.txt,.csv" hidden>
+
+      <footer><span id="status">PAUSED</span><span id="particleCountStatus"></span></footer>
+    </aside>
   </main>
 
-  <footer class="foot">
-    Daten: swisstopo (swissSURFACE3D, swissALTI3D, SWISSIMAGE), BAFU (Hydrologie, Flussvermessung), MeteoSchweiz, OpenStreetMap.
-    Wasserflächen sind eine statische Näherung aus Pegeln und Gelände, kein hydraulisches Modell.
-  </footer>
+  <dialog id="descriptionDialog" class="description-dialog" aria-labelledby="descriptionTitle">
+    <div class="description-dialog-inner">
+      <div class="description-dialog-header">
+        <h2 id="descriptionTitle">River Pulse – Read Me</h2>
+        <button id="closeDescription" class="description-close" type="button" aria-label="Close description">&times;</button>
+      </div>
+      <div class="description-dialog-body">
+        <section>
+          <h3>Overview</h3>
+          <p>River Pulse shows how a river erodes its banks, carries the sediment
+          and drops it again. The same equations run on a 6 m stream table, a
+          stream, a gravel river, a braided valley or an imported terrain.</p>
+          <p>It is meant for comparing design ideas and settings. It is not
+          calibrated for any site and must not be used for engineering design,
+          flood protection or hazard assessment.</p>
+        </section>
+        <section>
+          <h3>How it works</h3>
+          <ul>
+            <li><strong>Water</strong> is calculated on a grid with the
+            depth-averaged shallow-water equations and Strickler roughness from
+            the grain size. The white streaks only make the flow visible.</li>
+            <li><strong>Sediment</strong> moves as particles. Each one is a volume
+            parcel, not a single grain. Parcels are picked up where the shear
+            stress exceeds the threshold of motion, travel with the flow near the
+            bed and settle again. They carry all of the transported volume.</li>
+            <li><strong>In bends</strong> the spiral flow pushes parcels towards
+            the inner bank, which cuts the outer bank and builds point bars.</li>
+            <li><strong>Banks</strong> retreat when the shear stress at their foot
+            exceeds what grains, cohesion and roots can hold. Failed material
+            falls to the foot of the bank and must be carried away before the bank
+            can retreat further. Slopes that become too steep collapse.</li>
+          </ul>
+        </section>
+        <section>
+          <h3>Time</h3>
+          <p>Riverbeds change far more slowly than water flows. The acceleration
+          factor multiplies all bed changes per second of water time, a common
+          method in morphological models. The clock shows the accelerated time.
+          Lower factors are more accurate and slower. During floods the factor
+          also shortens the flood wave seen by the water.</p>
+        </section>
+        <section>
+          <h3>Design strategies</h3>
+          <p>The strategies are named after the process spaces D (Riverbeds and
+          Currents) and E (Dynamic River Landscapes) in
+          <em>River.Space.Design</em> / <em>Fluss.Raum.Entwerfen</em> (Prominski,
+          Stokman, Zeller, Stimberg, Voermanek; Birkhäuser). Their translation
+          into groynes, rocks, openings and channels of a certain size is an
+          interpretation made for this tool, not a rule from the book.</p>
+          <p>Start with TRAINED RIVER, choose a strategy, press PLAY, and compare
+          it with AS IT IS.</p>
+        </section>
+        <section>
+          <h3>Colours</h3>
+          <ul>
+            <li><strong>Blue / red ground:</strong> deposition and erosion since the start.</li>
+            <li><strong>Particles:</strong> ochre from the riverbed, orange from the banks.</li>
+            <li><strong>Limits:</strong> the cyan line marks the furthest reach of
+            the water so far, the orange line the ground the river has reworked.</li>
+          </ul>
+        </section>
+        <section>
+          <h3>Interaction</h3>
+          <ul>
+            <li><strong>Line tools:</strong> click to add points, double-click to finish, Esc to cancel. They also work while the river runs.</li>
+            <li><strong>Rock:</strong> one click places one rock.</li>
+            <li><strong>Undo / clear / reset:</strong> restart from the initial terrain with the remaining interventions.</li>
+            <li><strong>Shift + click:</strong> moves the inflow on imported terrain.</li>
+            <li><strong>Drag / right-drag / scroll:</strong> orbit, pan, zoom.</li>
+          </ul>
+        </section>
+        <section>
+          <h3>Imported terrain</h3>
+          <p>STL, PLY and OBJ files are read as Z-up, ASC as ESRI grid, XYZ as
+          text with one point per line (for example swissALTI3D). Set the unit
+          first. Crop large models: a river should be at least five cells wide.
+          Terrain models usually contain the water surface instead of the
+          riverbed, so channels are too shallow. Slopes steeper than about 28°
+          are treated as rock, flat ground as loose sediment.</p>
+        </section>
+        <section>
+          <h3>Limits of the model</h3>
+          <p>One grain size, no armour layer, no fine wash load, no groundwater,
+          no undercut banks, no scour below structures and no floating wood.
+          Bank retreat depends on the cell size. The presets use plausible values,
+          not measurements.</p>
+        </section>
+        <section>
+          <h3>Sources</h3>
+          <ul>
+            <li>Flow: Stelling &amp; Duinmeijer 2003; Strickler 1923</li>
+            <li>Bedload in gravel: Wong &amp; Parker 2006, corrected Meyer-Peter &amp; Müller 1948; sand: Engelund &amp; Hansen 1967</li>
+            <li>Pick-up and step length: Einstein 1950; grain velocity: Lajeunesse et al. 2010, <a href="https://doi.org/10.1029/2009JF001628">doi</a></li>
+            <li>Side slope: Talmon et al. 1995; Baar et al. 2019; threshold on slopes: Soulsby 1997</li>
+            <li>Bank approach for gravel: Vonwiller, Vetsch &amp; Boes 2018 (VAW, ETH Zurich), <a href="https://doi.org/10.3390/w10040508">doi</a></li>
+          </ul>
+        </section>
+        <section>
+          <h3>Contact information</h3>
+          <p><strong>Professur Voser</strong><br>c/o Dennis Häusler<br>
+          Institute for Landscape and Urban Studies<br>ETH Zürich, Switzerland<br>
+          haeusler@arch.ethz.ch</p>
+          <p>© ETH Zürich. Developed at Professur Voser, Institute for Landscape
+          and Urban Studies, ETH Zürich, 2026.</p>
+        </section>
+      </div>
+    </div>
+  </dialog>
 
-  <script type="module" src="app.js"></script>
+  <script type="module" src="./src/app.js"></script>
 </body>
 </html>
