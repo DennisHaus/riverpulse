@@ -112,7 +112,7 @@ test('less sediment from upstream makes the bed cut down', () => {
 
 test('steep dry banks fail to the angle of repose', () => {
   const { sim } = make('flume');
-  sim.h.fill(0); sim.active.fill(1); sim.veg.fill(0);
+  sim.h.fill(0); sim.active.fill(1); sim.fullSlopes = 1e6; sim.veg.fill(0);
   for (let k = 0; k < 4000; k++) sim.slopes();
   let max = 0;
   for (let j = 0; j < sim.ny; j++) for (let i = 3; i < sim.nx - 1; i++) {

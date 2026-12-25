@@ -15,10 +15,11 @@ export const R_SUB = RHO_S / RHO - 1; // submerged specific density, 1.65
 export const POROSITY = 0.35;
 const NU = 1.2e-6; // viscosity of water at about 13 °C
 const KAPPA = 0.41;
+const WALL = 100; // height of the invisible wall beside the inflow, m
 const REST = 0.1; // a parcel settles completely once this share of it is left
 
 export const STRUCT = {
-  NONE: 0, REVETMENT: 1, SLEEPING: 2, GROYNE: 3, ROCK: 4, WOOD: 5, SILL: 6, DIKE: 7
+  NONE: 0, REVETMENT: 1, SLEEPING: 2, GROYNE: 3, ROCK: 4, WOOD: 5, SILL: 6, DIKE: 7, BODY: 8
 };
 
 export const DEFAULT_PARAMS = {
@@ -87,7 +88,9 @@ function mulberry(seed) {
 export class RiverSim {
   /**
    * scene: { nx, ny, dx, zb, floor, veg, h, slope, type: 'reach' | 'terrain',
-   *          inletCells, channelDepth }
+   *          inletCells, channelDepth, outside }
+   * outside: 1 marks cells beyond a free outline (polygon). Water and sediment
+   * that reach them leave the model.
    */
   constructor(scene, params = {}) {
     this.p = { ...DEFAULT_PARAMS, ...params };
@@ -132,6 +135,7 @@ export class RiverSim {
     this.fixed = new Uint8Array(n);                // inflow zone, bed held in place
     this.everWet = new Uint8Array(n);
 
+    this.filled = !!scene.h;
     this.inlet = Int32Array.from(scene.inletCells);
     this.inletWeight = new Float32Array(this.inlet.length);
     if (this.type === 'reach') {
@@ -145,6 +149,17 @@ export class RiverSim {
       for (const c of this.inlet) { ci += (c % nx) / this.inlet.length; cj += Math.floor(c / nx) / this.inlet.length; }
       for (let c = 0; c < n; c++) if (Math.hypot((c % nx) - ci, Math.floor(c / nx) - cj) < r) this.closed[c] = 1;
     }
+    this.out = scene.outside ? Uint8Array.from(scene.outside) : null;
+    this.wall = null;
+    if (this.out) this.outline();
+
+    // Wet extent of every row. All loops run between these limits, which keeps
+    // large grids with a narrow river fast.
+    this.A = new Int32Array(ny); this.B = new Int32Array(ny);
+    this.A2 = new Int32Array(ny); this.B2 = new Int32Array(ny);
+    this.fullSlopes = 0;  // check all slopes, not only the wet ones, this many times
+    this.outVolume = 0;
+    this.outRate = 0;
 
     const cap = this.p.maxParcels;
     this.cap = cap;
@@ -175,7 +190,62 @@ export class RiverSim {
     this.warmSteps = 0;
     this.morphDt = 0;
     this.updateDerived();
+    this.kd.fill(1e3);
+    this.spans(true);
     this.computeWave();
+  }
+
+  /** Prepare the cells along a free outline. */
+  outline() {
+    const { nx, ny, out, zb, z0, floor, floorNatural } = this;
+    this.wall = new Uint8Array(this.n);
+    const rim = [];
+    for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
+      const c = i + j * nx;
+      let near = 0;
+      for (const [u, v] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) {
+        const a = i + u, b = j + v;
+        if (a < 0 || b < 0 || a >= nx || b >= ny) continue;
+        if (out[a + b * nx] !== out[c]) near++;
+      }
+      if (!out[c]) { if (near) floor[c] = floorNatural[c] = zb[c]; continue; }
+      if (this.closed[c]) {
+        // No way out beside the inflow.
+        this.wall[c] = 1;
+        zb[c] += WALL; z0[c] += WALL;
+      } else if (near) rim.push(c);
+      floor[c] = floorNatural[c] = zb[c];
+    }
+    this.rim = Int32Array.from(rim);
+  }
+
+  /** Measure the wet extent of the rows again and clear what has fallen dry. */
+  spans(first = false) {
+    const { nx, ny, h, A, B } = this;
+    for (let j = 0; j < ny; j++) {
+      const o = j * nx;
+      const from = first ? 0 : A[j], to = first ? nx - 1 : B[j];
+      let a = from, b = to;
+      while (a <= to && h[o + a] <= 0) a++;
+      while (b >= a && h[o + b] <= 0) b--;
+      if (a > b) { a = nx; b = -1; } else { a = Math.max(0, a - 2); b = Math.min(nx - 1, b + 2); }
+      if (!first) {
+        const clear = (i) => {
+          const c = o + i;
+          for (const f of [this.U, this.U2, this.QX]) { f[c + j] = 0; f[c + j + 1] = 0; }
+          for (const f of [this.V, this.V2, this.QY]) { f[c] = 0; f[c + nx] = 0; }
+          this.uc[c] = this.vc[c] = this.theta[c] = this.pu[c] = this.pv[c] = this.creep[c] = this.curv[c] = 0;
+        };
+        for (let i = from; i <= Math.min(to, a - 1); i++) clear(i);
+        for (let i = Math.max(from, b + 1); i <= to; i++) clear(i);
+      }
+      A[j] = a; B[j] = b;
+    }
+    for (const c of this.inlet) {
+      const j = (c / nx) | 0, i = c - j * nx;
+      if (i < A[j]) A[j] = i;
+      if (i > B[j]) B[j] = i;
+    }
   }
 
   setParams(params) {
@@ -206,6 +276,7 @@ export class RiverSim {
     const dt = Math.min((0.5 * this.dx) / Math.max(this.maxWave, 1e-3), 2);
     this.dt = dt;
     this.Q = dischargeAt(this.p.hydrograph, this.time);
+    if (this.stepCount % 64 === 63) this.spans();
     this.momentum(dt);
     this.continuity(dt);
     this.hydroTime += dt;
@@ -228,7 +299,7 @@ export class RiverSim {
     const steps = ++this.warmSteps;
     const reach = this.type === 'reach';
     if (steps < 300) return;
-    if (!reach && steps < 8000) {
+    if (!reach && steps < (this.filled ? 500 : 8000)) {
       if (steps % 50) return;
       if (this.outflow() < 0.8 * this.Q) return;
     }
@@ -244,6 +315,7 @@ export class RiverSim {
   }
 
   outflow() {
+    if (this.out) return this.outRate;
     const { nx, ny, dx, QX, QY } = this;
     let q = 0;
     for (let j = 0; j < ny; j++) {
@@ -255,7 +327,7 @@ export class RiverSim {
   }
 
   momentum(dt) {
-    const { nx, ny, dx, zb, h, U, V, U2, V2, QX, QY, hd, veg, drag } = this;
+    const { nx, ny, dx, zb, h, U, V, U2, V2, QX, QY, hd, veg, drag, A, B } = this;
     const n1 = nx + 1;
     const gn2 = G * this.nTotal * this.nTotal;
     const inv = 1 / dx;
@@ -264,7 +336,8 @@ export class RiverSim {
     let wave = 0;
 
     for (let j = 0; j < ny; j++) {
-      for (let i = 1; i < nx; i++) {
+      const last = Math.min(nx - 1, B[j] + 1);
+      for (let i = Math.max(1, A[j]); i <= last; i++) {
         const R = i + j * nx, L = R - 1, f = i + j * n1;
         const hL = h[L], hR = h[R];
         if (hL <= hd && hR <= hd) { U2[f] = 0; continue; }
@@ -310,7 +383,8 @@ export class RiverSim {
     }
 
     for (let j = 1; j < ny; j++) {
-      for (let i = 0; i < nx; i++) {
+      const last = Math.max(B[j - 1], B[j]);
+      for (let i = Math.min(A[j - 1], A[j]); i <= last; i++) {
         const T = i + j * nx, B = T - nx, f = T;
         const hB = h[B], hT = h[T];
         if (hB <= hd && hT <= hd) { V2[f] = 0; continue; }
@@ -361,13 +435,14 @@ export class RiverSim {
   }
 
   continuity(dt) {
-    const { nx, ny, dx, zb, h, U, V, QX, QY, hd, lim, inlet, inletWeight } = this;
+    const { nx, ny, dx, zb, h, U, V, QX, QY, hd, lim, inlet, inletWeight, A, B, A2, B2, out } = this;
     const n1 = nx + 1;
     const k = dt / dx;
     const reach = this.type === 'reach';
 
     for (let j = 0; j < ny; j++) {
-      for (let i = 1; i < nx; i++) {
+      const last = Math.min(nx - 1, B[j] + 1);
+      for (let i = Math.max(1, A[j]); i <= last; i++) {
         const f = i + j * n1, u = U[f];
         if (u === 0) { QX[f] = 0; continue; }
         const R = i + j * nx, L = R - 1;
@@ -381,7 +456,8 @@ export class RiverSim {
       else this.edgeOutflow(QX, U, j * n1, j * nx, j * nx + 1, -1);
     }
     for (let j = 1; j < ny; j++) {
-      for (let i = 0; i < nx; i++) {
+      const last = Math.max(B[j - 1], B[j]);
+      for (let i = Math.min(A[j - 1], A[j]); i <= last; i++) {
         const f = i + j * nx, v = V[f];
         if (v === 0) { QY[f] = 0; continue; }
         const B = f - nx;
@@ -413,8 +489,9 @@ export class RiverSim {
     }
 
     // No cell may lose more water than it holds.
-    for (let c = 0, j = 0; j < ny; j++) {
-      for (let i = 0; i < nx; i++, c++) {
+    for (let j = 0; j < ny; j++) {
+      const end = B[j] + j * nx;
+      for (let c = A[j] + j * nx; c <= end; c++) {
         if (h[c] <= 0) { lim[c] = 0; continue; }
         const w = QX[c + j], e = QX[c + j + 1], b = QY[c], t = QY[c + nx];
         const out = ((e > 0 ? e : 0) - (w < 0 ? w : 0) + (t > 0 ? t : 0) - (b < 0 ? b : 0)) * k;
@@ -422,28 +499,67 @@ export class RiverSim {
       }
     }
     for (let j = 0; j < ny; j++) {
-      for (let i = 0; i <= nx; i++) {
+      const last = Math.min(nx, B[j] + 1);
+      for (let i = A[j]; i <= last; i++) {
         const f = i + j * n1, q = QX[f];
         if (q > 0) { if (i > 0) QX[f] = q * lim[i - 1 + j * nx]; }
         else if (q < 0 && i < nx) QX[f] = q * lim[i + j * nx];
       }
     }
     for (let j = 0; j <= ny; j++) {
-      for (let i = 0; i < nx; i++) {
+      const last = Math.max(j > 0 ? B[j - 1] : -1, j < ny ? B[j] : -1);
+      for (let i = Math.min(j > 0 ? A[j - 1] : nx, j < ny ? A[j] : nx); i <= last; i++) {
         const f = i + j * nx, q = QY[f];
         if (q > 0) { if (j > 0) QY[f] = q * lim[f - nx]; }
         else if (q < 0 && j < ny) QY[f] = q * lim[f];
       }
     }
-    for (let c = 0, j = 0; j < ny; j++) {
-      for (let i = 0; i < nx; i++, c++) {
+    let left = 0;
+    for (let j = 0; j < ny; j++) {
+      const o = j * nx;
+      let a = A[j] - 1, b = B[j] + 1;
+      if (j > 0) { if (A[j - 1] < a) a = A[j - 1]; if (B[j - 1] > b) b = B[j - 1]; }
+      if (j < ny - 1) { if (A[j + 1] < a) a = A[j + 1]; if (B[j + 1] > b) b = B[j + 1]; }
+      if (a < 0) a = 0;
+      if (b > nx - 1) b = nx - 1;
+      let na = nx, nb = -1;
+      for (let i = a; i <= b; i++) {
+        const c = o + i;
         const d = h[c] + k * (QX[c + j] - QX[c + j + 1] + QY[c] - QY[c + nx]);
-        h[c] = d > 0 ? d : 0;
+        if (out !== null && out[c]) { left += d - h[c]; h[c] = 0; continue; }
+        if (d > 0) { h[c] = d; if (i < na) na = i; nb = i; } else h[c] = 0;
       }
+      A2[j] = na; B2[j] = nb;
+    }
+    for (let j = 0; j < ny; j++) { if (A2[j] < A[j]) A[j] = A2[j]; if (B2[j] > B[j]) B[j] = B2[j]; }
+    if (out !== null) {
+      this.outVolume += left * dx * dx;
+      this.outRate += 0.02 * ((left * dx * dx) / dt - this.outRate);
+      this.rimLevel();
     }
     if (!reach) {
       const add = (this.Q * dt) / (dx * dx * sum);
       for (let q = 0; q < inlet.length; q++) h[inlet[q]] += add * inletWeight[q];
+    }
+  }
+
+  /** Water level just outside the outline: the level inside less the river's fall. */
+  rimLevel() {
+    const { nx, ny, dx, rim, out, h, hd, zb, A, B } = this;
+    const fall = this.slope * dx;
+    for (let q = 0; q < rim.length; q++) {
+      const c = rim[q], j = (c / nx) | 0, i = c - j * nx;
+      let s = 0, m = 0;
+      if (i > 0 && !out[c - 1] && h[c - 1] > hd) { s += zb[c - 1] + h[c - 1]; m++; }
+      if (i < nx - 1 && !out[c + 1] && h[c + 1] > hd) { s += zb[c + 1] + h[c + 1]; m++; }
+      if (j > 0 && !out[c - nx] && h[c - nx] > hd) { s += zb[c - nx] + h[c - nx]; m++; }
+      if (j < ny - 1 && !out[c + nx] && h[c + nx] > hd) { s += zb[c + nx] + h[c + nx]; m++; }
+      if (!m) continue;
+      const d = s / m - fall - zb[c];
+      if (d <= 0) continue;
+      h[c] = d;
+      if (i < A[j]) A[j] = i;
+      if (i > B[j]) B[j] = i;
     }
   }
 
@@ -461,7 +577,7 @@ export class RiverSim {
   // --------------------------------------------------------------- sediment
 
   sediment(dt) {
-    const { nx, ny, dx, zb, h, floor, U, V, hd, p, veg, uc, vc, theta, curv, active } = this;
+    const { nx, ny, dx, zb, h, floor, U, V, hd, p, veg, uc, vc, theta, curv, active, A, B } = this;
     const { d50 } = p;
     const n1 = nx + 1;
     const M = p.acceleration;
@@ -477,8 +593,9 @@ export class RiverSim {
     const slip = 0.11 * this.vs;
 
     // Velocities at the cell centres.
-    for (let c = 0, j = 0; j < ny; j++) {
-      for (let i = 0; i < nx; i++, c++) {
+    for (let j = 0; j < ny; j++) {
+      const end = B[j] + j * nx;
+      for (let c = A[j] + j * nx; c <= end; c++) {
         if (h[c] > hd) {
           const a = U[c + j], b = U[c + j + 1], s = V[c], t = V[c + nx];
           uc[c] = 0.5 * (a + b);
@@ -489,9 +606,8 @@ export class RiverSim {
       }
     }
 
-    let picked = 0;
-    for (let c = 0, j = 0; j < ny; j++) {
-      for (let i = 0; i < nx; i++, c++) {
+    for (let j = 0; j < ny; j++) {
+      for (let i = A[j], c = A[j] + j * nx; i <= B[j]; i++, c++) {
         const d = h[c];
         if (d <= hd) { theta[c] = 0; pu[c] = 0; pv[c] = 0; kd[c] = 1e3; this.creep[c] = 0; continue; }
         const u = uc[c], v = vc[c];
@@ -585,7 +701,6 @@ export class RiverSim {
           this.lower(c, dz);
           pending[c] += dz * area;
         }
-        picked += pending[c];
         if (pending[c] >= this.parcelVolume) this.spawn(c, i, j);
       }
     }
@@ -640,19 +755,19 @@ export class RiverSim {
    * The failed material lands at the toe and has to be carried off by the flow.
    */
   banks(dtm, thC0, cohesion, bulk) {
-    const { nx, ny, dx, zb, h, floor, theta, hd, p, veg, fixed } = this;
+    const { nx, ny, dx, zb, h, floor, theta, hd, p, veg, fixed, A, B, out } = this;
     const rate0 = p.bankErodibility * 3.97 * this.vs * p.d50 * bulk / (100 * p.d50);
     const off = [-1, 1, -nx, nx];
     for (let j = 0; j < ny; j++) {
-      for (let i = 0; i < nx; i++) {
+      for (let i = A[j]; i <= B[j]; i++) {
         const c = i + j * nx;
         const d = h[c];
         const th = 0.75 * theta[c];
-        if (d <= 2 * hd || th <= 0.85 * thC0) continue;
+        if (d <= 2 * hd || th <= 0.85 * thC0 || (out !== null && out[c])) continue;
         for (let q = 0; q < 4; q++) {
           if ((q === 0 && i === 0) || (q === 1 && i === nx - 1) || (q === 2 && j === 0) || (q === 3 && j === ny - 1)) continue;
           const b = c + off[q];
-          if (fixed[b]) continue;
+          if (fixed[b] || (out !== null && out[b])) continue;
           const step = zb[b] - zb[c];
           if (step < 0.35 * d || h[b] > 0.5 * d) continue;
           // Roots only hold the part of the bank they reach.
@@ -672,7 +787,7 @@ export class RiverSim {
   }
 
   moveParcels(dt) {
-    const { nx, ny, dx, px, py, pvol, pini, pbank, pu, pv, kd, h, zb, hd, fixed } = this;
+    const { nx, ny, dx, px, py, pvol, pini, pbank, pu, pv, kd, h, zb, hd, fixed, out } = this;
     const area = dx * dx, inv = 1 / dx;
     const X = nx * dx, Y = ny * dx;
     let k = 0;
@@ -719,7 +834,7 @@ export class RiverSim {
             const ii = i0 + (q & 1), jj = j0 + (q >> 1);
             if (ii < 0 || jj < 0 || ii >= nx || jj >= ny) continue;
             const cc = ii + jj * nx;
-            if (h[cc] <= hd || fixed[cc]) continue;
+            if (h[cc] <= hd || fixed[cc] || (out !== null && out[cc])) continue;
             wgt[q] = (q & 1 ? bx : 1 - bx) * (q >> 1 ? by : 1 - by);
             share += wgt[q];
           }
@@ -742,8 +857,9 @@ export class RiverSim {
         if (!dead) {
           i = (nxp * inv) | 0; j = (nyp * inv) | 0;
           const t = i + j * nx;
+          if (out !== null && out[t]) { this.sedOut += pvol[k]; dead = true; }
           // Parcels do not climb out of the water.
-          if (t === c || (h[t] > hd && zb[t] < zb[c] + h[c])) { px[k] = nxp; py[k] = nyp; }
+          else if (t === c || (h[t] > hd && zb[t] < zb[c] + h[c])) { px[k] = nxp; py[k] = nyp; }
         }
       }
       if (dead) {
@@ -759,13 +875,15 @@ export class RiverSim {
    * grooves of one cell width (compare Baar et al. 2019).
    */
   sideCreep(dtm) {
-    const { nx, ny, dx, zb, h, hd, floor, creep, bank, fixed } = this;
+    const { nx, ny, dx, zb, h, hd, floor, creep, bank, fixed, A, B, out } = this;
     const k = dtm / (dx * dx);
     for (let pass = 0; pass < 2; pass++) {
       const o = pass ? nx : 1;
       for (let j = 0; j < ny - pass; j++) {
-        for (let i = 0; i < nx - 1 + pass; i++) {
+        const last = Math.min(nx - 2 + pass, pass ? Math.max(B[j], B[j + 1]) : B[j]);
+        for (let i = pass ? Math.min(A[j], A[j + 1]) : A[j]; i <= last; i++) {
           const a = i + j * nx, b = a + o;
+          if (out !== null && (out[a] | out[b])) continue;
           if (fixed[a] || fixed[b]) continue;
           const diff = zb[a] - zb[b];
           const hi = diff > 0 ? a : b, lo = diff > 0 ? b : a;
@@ -783,13 +901,19 @@ export class RiverSim {
 
   /** Slopes steeper than the angle of repose fail; wet and dry angles differ. */
   slopes() {
-    const { nx, ny, dx, zb, h, hd, floor, veg, active, fixed, bank } = this;
+    const { nx, ny, dx, zb, h, hd, floor, veg, active, fixed, bank, A, B, out } = this;
     const area = dx * dx;
+    const full = this.fullSlopes > 0;
+    if (full) this.fullSlopes--;
     for (let pass = 0; pass < 2; pass++) {
       const o = pass ? nx : 1;
       for (let j = 0; j < ny - pass; j++) {
-        for (let i = 0; i < nx - 1 + pass; i++) {
+        const j2 = j < ny - 1 ? j + 1 : j;
+        const first = full ? 0 : Math.max(0, Math.min(A[j], A[j2]) - 2);
+        const last = Math.min(nx - 2 + pass, full ? nx : Math.max(B[j], B[j2]) + 2);
+        for (let i = first; i <= last; i++) {
           const a = i + j * nx, b = a + o;
+          if (out !== null && (out[a] | out[b])) continue;
           if (!(active[a] | active[b])) continue;
           const diff = zb[a] - zb[b];
           const hi = diff > 0 ? a : b, lo = diff > 0 ? b : a;
@@ -819,13 +943,15 @@ export class RiverSim {
   // ---------------------------------------------------------------- tracers
 
   advectTracers(dt) {
-    const { nx, ny, dx, U, V, h, hd, tx, ty, tage, tcap } = this;
+    const { nx, ny, dx, U, V, h, hd, tx, ty, tage, tcap, A, B } = this;
     const inv = 1 / dx, n1 = nx + 1;
     const life = 0.5 * nx * dx; // a tracer is renewed after this travel distance
     for (let k = 0; k < tcap; k++) {
       if (tage[k] < 0) {
         for (let tries = 0; tries < 4; tries++) {
-          const i = (this.rand() * nx) | 0, j = (this.rand() * ny) | 0;
+          const j = (this.rand() * ny) | 0;
+          if (B[j] < A[j]) continue;
+          const i = A[j] + ((this.rand() * (B[j] - A[j] + 1)) | 0);
           if (h[i + j * nx] > 2 * hd) {
             tx[k] = (i + this.rand()) * dx; ty[k] = (j + this.rand()) * dx;
             tage[k] = this.rand() * 0.5 * life + 1e-6;
@@ -855,6 +981,8 @@ export class RiverSim {
    * map only shows what the river did.
    */
   apply(op) {
+    this.fullSlopes = 200;
+    if (op.type === 'mesh') { this.applyMesh(op); this.spans(true); return; }
     const { nx, ny, dx, zb, z0, floor, floorNatural, struct, raise, drag, veg, h, bank } = this;
     const pts = op.points;
     const half = Math.max(op.width / 2, op.type === 'rock' || op.type === 'plant' || op.type === 'fill' ? 0.6 * dx : 0.75 * dx);
@@ -917,6 +1045,35 @@ export class RiverSim {
         this.active[c] = 1;
       }
     }
+    this.spans(true);
+  }
+
+  /**
+   * Geometry placed on the ground. op.triangles holds x, y, z of the corners in
+   * model coordinates. mode: solid (cannot be eroded), loose (can), cut (dug out
+   * down to the underside of the geometry).
+   */
+  applyMesh(op) {
+    const { nx, ny, dx, zb, z0, floor, floorNatural, struct, raise, veg, h, bank, out } = this;
+    const { i0, j0, w, d, top, low } = rasterise(op.triangles, nx, ny, dx);
+    let cells = 0;
+    for (let q = 0; q < w * d; q++) {
+      if (top[q] === -Infinity) continue;
+      const c = i0 + (q % w) + (j0 + ((q / w) | 0)) * nx;
+      if (out !== null && out[c]) continue;
+      const cut = op.mode === 'cut';
+      const dz = cut ? Math.min(0, low[q] - zb[c]) : Math.max(0, top[q] - zb[c]);
+      if (dz === 0) continue;
+      cells++;
+      if (cut && struct[c]) this.clearStructure(c);
+      zb[c] += dz; z0[c] += dz; veg[c] = 0;
+      if (dz > 0) h[c] = Math.max(0, h[c] - dz); else if (h[c] > this.hd) h[c] -= dz;
+      if (op.mode === 'solid') { raise[c] += dz; floor[c] = zb[c]; struct[c] = STRUCT.BODY; }
+      else if (op.mode === 'loose') bank[c] = 1;
+      else { floor[c] = Math.min(floor[c], zb[c] - 0.3 * this.channelDepth); floorNatural[c] = floor[c]; }
+      this.active[c] = 1;
+    }
+    return cells;
   }
 
   clearStructure(c) {
@@ -933,11 +1090,12 @@ export class RiverSim {
   // ------------------------------------------------------------- statistics
 
   stats() {
-    const { n, dx, zb, z0, h, hd, uc, vc, theta, everWet, plain, pending, count, pvol } = this;
+    const { n, dx, zb, z0, h, hd, uc, vc, theta, everWet, plain, pending, count, pvol, out } = this;
     const area = dx * dx;
     let bank = 0, lost = 0, eroded = 0, deposited = 0, net = 0, wet = 0, flood = 0, moved = 0, vmax = 0, vsum = 0, hsum = 0, hmax = 0, water = 0, mob = 0;
     const lim = 0.05 * this.channelDepth;
     for (let c = 0; c < n; c++) {
+      if (out !== null && out[c]) continue;
       const dz = zb[c] - z0[c];
       net += dz;
       if (dz > 0) deposited += dz; else { eroded -= dz; if (plain[c]) { bank -= dz; if (dz < -0.4 * this.channelDepth) lost++; } }
@@ -968,6 +1126,40 @@ export class RiverSim {
       parcels: count, parcelVolume: this.parcelVolume
     };
   }
+}
+
+/** Highest and lowest surface of a triangle soup per grid cell. */
+export function rasterise(tri, nx, ny, dx) {
+  let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+  for (let k = 0; k < tri.length; k += 3) {
+    if (tri[k] < x0) x0 = tri[k]; if (tri[k] > x1) x1 = tri[k];
+    if (tri[k + 1] < y0) y0 = tri[k + 1]; if (tri[k + 1] > y1) y1 = tri[k + 1];
+  }
+  const i0 = Math.max(0, Math.floor(x0 / dx)), i1 = Math.min(nx - 1, Math.floor(x1 / dx));
+  const j0 = Math.max(0, Math.floor(y0 / dx)), j1 = Math.min(ny - 1, Math.floor(y1 / dx));
+  const w = Math.max(0, i1 - i0 + 1), d = Math.max(0, j1 - j0 + 1);
+  const top = new Float64Array(w * d).fill(-Infinity), low = new Float64Array(w * d).fill(Infinity);
+  // Three samples per cell and direction, so that thin walls are not lost.
+  const S = 3, s = dx / S, W = w * S, H = d * S;
+  for (let k = 0; k < tri.length; k += 9) {
+    const ax = tri[k] / s - i0 * S - 0.5, ay = tri[k + 1] / s - j0 * S - 0.5, az = tri[k + 2];
+    const bx = tri[k + 3] / s - i0 * S - 0.5, by = tri[k + 4] / s - j0 * S - 0.5, bz = tri[k + 5];
+    const cx = tri[k + 6] / s - i0 * S - 0.5, cy = tri[k + 7] / s - j0 * S - 0.5, cz = tri[k + 8];
+    const det = (by - cy) * (ax - cx) + (cx - bx) * (ay - cy);
+    if (Math.abs(det) < 1e-9) continue;
+    const u0 = Math.max(0, Math.ceil(Math.min(ax, bx, cx) - 1e-6)), u1 = Math.min(W - 1, Math.floor(Math.max(ax, bx, cx) + 1e-6));
+    const v0 = Math.max(0, Math.ceil(Math.min(ay, by, cy) - 1e-6)), v1 = Math.min(H - 1, Math.floor(Math.max(ay, by, cy) + 1e-6));
+    for (let y = v0; y <= v1; y++) for (let x = u0; x <= u1; x++) {
+      const p = ((by - cy) * (x - cx) + (cx - bx) * (y - cy)) / det;
+      const q = ((cy - ay) * (x - cx) + (ax - cx) * (y - cy)) / det;
+      if (p < -1e-6 || q < -1e-6 || p + q > 1 + 1e-6) continue;
+      const z = p * az + q * bz + (1 - p - q) * cz;
+      const c = ((x / S) | 0) + ((y / S) | 0) * w;
+      if (z > top[c]) top[c] = z;
+      if (z < low[c]) low[c] = z;
+    }
+  }
+  return { i0, j0, w, d, top, low };
 }
 
 let segment = 0, position = 0;
