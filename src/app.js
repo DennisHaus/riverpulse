@@ -204,8 +204,8 @@ function buildControls() {
   $('panelDesign').append(el('div', { className: 'button-row' }, undo, clear));
 
   // Display
-  choice('panelDisplay', 'camera', 'CAMERA', { perspective: 'PERSPECTIVE', top: 'TOP VIEW · ORTHOGRAPHIC' }, () => { view.fit(state.camera, state.northUp); layout(); });
-  check('panelDisplay', 'northUp', 'NORTH UP IN TOP VIEW', () => { view.fit(state.camera, state.northUp); layout(); });
+  choice('panelDisplay', 'camera', 'CAMERA', { perspective: 'PERSPECTIVE', top: 'TOP VIEW · ORTHOGRAPHIC' }, () => { fit(); layout(); });
+  check('panelDisplay', 'northUp', 'NORTH UP IN TOP VIEW', () => { fit(); layout(); });
   check('panelDisplay', 'terrain', 'TERRAIN MODEL · OFF SHOWS THE FLOWS ONLY', draw);
   choice('panelDisplay', 'ground', 'GROUND', { terrain: 'MATERIAL', change: 'EROSION / DEPOSITION', origin: 'WHERE BANK MATERIAL GOES' }, draw);
   choice('panelDisplay', 'colour', 'WATER', { velocity: 'VELOCITY', depth: 'DEPTH', shields: 'SHIELDS NUMBER' }, draw);
@@ -219,7 +219,7 @@ function buildControls() {
   check('panelDisplay', 'showSection', 'CROSS-SECTION', () => { layout(); draw(); });
   number('panelDisplay', 'section', 'SECTION POSITION', { unit: '% OF LENGTH', min: 1, max: 99, round: 0.5, on: () => { sectionPoints = null; draw(); } });
   choice('panelDisplay', 'mesh', '3D MESH', { auto: 'AUTOMATIC', full: 'EVERY CELL' }, () => { buildView(); redraw(); }, 'Very large grids are thinned out in the 3D view. Calculation, section and export use every cell.');
-  buttons('panelDisplay', ['FIT VIEW', () => view.fit(state.camera, state.northUp)]);
+  buttons('panelDisplay', ['FIT VIEW', () => fit()]);
 
   // Terrain
   choice('panelTerrain', 'units', 'IMPORT UNITS', { m: 'METRES', cm: 'CENTIMETRES', mm: 'MILLIMETRES', km: 'KILOMETRES' });
@@ -463,7 +463,7 @@ function start(newGrid) {
   worker.postMessage({ type: 'effort', value: state.effort / 100 });
   if (newGrid) {
     buildView();
-    view.fit(state.camera, state.northUp);
+    fit();
   }
   showBodies();
   if (terrain) view.setMarker(terrain.inlet, true); else view.setMarker([0, 0], false);
@@ -775,6 +775,8 @@ function drawSection() {
   const where = sectionPoints ? 'FREE LINE' : swiss ? `AT ${length((state.section / 100) * swiss.result.info.length)} · LOOKING DOWNSTREAM` : scene.type === 'reach' ? `AT ${length((state.section / 100) * scene.nx * scene.dx)} · LOOKING DOWNSTREAM` : `AT ${state.section} % OF WIDTH`;
   g.fillText(w > 560 ? `CROSS-SECTION ${where} · HEIGHTS × ${fmt(ratio)} · DASHED: START` : `SECTION · × ${fmt(ratio)}`, 10, 12);
 }
+
+function fit() { view.inset = state.showSection ? 262 : 96; view.fit(state.camera, state.northUp); }
 
 function layout() {
   $('sectionPanel').classList.toggle('hidden', !state.showSection);

@@ -766,7 +766,7 @@ button:disabled { opacity: 0.35; cursor: default; }
 .map-row .map-go:disabled { background: #111; color: #fff; }
 
 #scaleBar {
-  position: absolute; right: 18px; bottom: 182px; z-index: 10; padding-bottom: 4px; border-bottom: 2px solid #fff;
+  position: absolute; right: 18px; top: 84px; z-index: 10; padding-bottom: 4px; border-bottom: 2px solid #fff;
   border-left: 1px solid #fff; border-right: 1px solid #fff; color: #fff; font-size: 10px; font-weight: 700; text-align: center; white-space: nowrap; pointer-events: none;
 }
 #swissButton { border-color: #fff; }

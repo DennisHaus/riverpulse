@@ -54,6 +54,7 @@ export class View {
     }
     this.camera = this.perspective; this.controls = this.orbit; this.plan.enabled = false;
     this.showGround = true;
+    this.inset = 0; // height of the panels over the lower edge, pixels
     this.scene.add(new THREE.HemisphereLight(0xffffff, 0x777777, 1.7));
     const sun = new THREE.DirectionalLight(0xffffff, 2.3);
     sun.position.set(-60, 55, -45);
@@ -197,7 +198,7 @@ export class View {
   fit(mode = 'perspective', northUp = true) {
     this.mode = mode;
     const w = this.nx * this.dx * this.k, d = this.ny * this.dx * this.k;
-    const aspect = this.container.clientWidth / Math.max(1, this.container.clientHeight);
+    const high = Math.max(1, this.container.clientHeight), aspect = this.container.clientWidth / high;
     const top = mode === 'top';
     this.camera = top ? this.flat : this.perspective;
     this.controls = top ? this.plan : this.orbit;
@@ -205,11 +206,15 @@ export class View {
     if (top) {
       const a = northUp ? this.angle : 0, c = Math.abs(Math.cos(a)), s = Math.abs(Math.sin(a));
       const W = w * c + d * s, H = w * s + d * c, turn = northUp ? 0 : this.angle;
-      this.flat.top = 0.5 * 1.06 * Math.max(H, W / aspect); this.flat.bottom = -this.flat.top;
+      // Keep clear of the panels at the lower edge.
+      const free = Math.max(0.4, 1 - this.inset / high);
+      this.flat.top = 0.5 * 1.06 * Math.max(H / free, W / aspect); this.flat.bottom = -this.flat.top;
+      const shift = (1 - free) * this.flat.top;
       this.flat.zoom = 1;
-      this.plan.target.set(0, 0, 0);
+      const sx = shift * Math.sin(turn), sz = shift * Math.cos(turn);
+      this.plan.target.set(sx, 0, sz);
       // A tiny offset tells the controls which way is up.
-      this.flat.position.set(1e-3 * Math.sin(turn), 600, 1e-3 * Math.cos(turn));
+      this.flat.position.set(sx + 1e-3 * Math.sin(turn), 600, sz + 1e-3 * Math.cos(turn));
       this.resize();
     } else {
       const t = Math.tan((this.perspective.fov * Math.PI) / 360);
