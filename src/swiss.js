@@ -513,7 +513,8 @@ export async function buildSwiss(o, status = () => {}) {
       const p = pts[Math.max(0, j)], u = pts[Math.min(pts.length - 1, j + 1)], f = u.n > p.n ? Math.min(1, Math.max(0, (x - p.n) / (u.n - p.n))) : 0;
       depth[q] = Math.max(0, zw - (p.z + f * (u.z - p.z)));
     }
-    const hard = (side) => { const h = pts.filter((p) => p.hard && (side > 0 ? p.n > low.n : p.n < low.n)); return h.length ? [Math.min(...h.map((p) => p.n)), Math.max(...h.map((p) => p.n))] : null; };
+    // Walls and paths further than 10 m from the water are not bank protection.
+    const hard = (side) => { const h = pts.filter((p) => p.hard && (side > 0 ? p.n > low.n && p.n < nl + 10 : p.n < low.n && p.n > nr - 10)); return h.length ? [Math.min(...h.map((p) => p.n)), Math.max(...h.map((p) => p.n))] : null; };
     surveyed.push({ s: at, i, nr, nl, depth, year: s.year, left: hard(1), right: hard(-1) });
   }
   surveyed.sort((p, q) => p.s - q.s);
