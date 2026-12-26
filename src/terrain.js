@@ -169,7 +169,7 @@ export function resample(g, area, cells) {
   const W = (g.cols - 1) * g.cell, H = (g.rows - 1) * g.cell;
   const [ax, ay, bx, by] = area ?? [0, 0, W, H];
   const w = bx - ax, h = by - ay;
-  const dx = Math.max(Math.sqrt((w * h) / cells), 0.5 * g.cell);
+  const dx = Math.sqrt((w * h) / cells);
   const nx = Math.max(8, Math.floor(w / dx)), ny = Math.max(8, Math.floor(h / dx));
   const z = new Float32Array(nx * ny);
   // Average several samples when a cell covers several nodes of the source.
@@ -196,32 +196,4 @@ export function guessInlet({ nx, ny, dx, z }) {
   const out = [0, 1, 2, 3].reduce((a, b) => (z[low[b][0] + low[b][1] * nx] < z[low[a][0] + low[a][1] * nx] ? b : a));
   const [i, j] = low[[1, 0, 3, 2][out]];
   return [Math.min(nx - 3, Math.max(2, i)) * dx + 0.5 * dx, Math.min(ny - 3, Math.max(2, j)) * dx + 0.5 * dx];
-}
-
-/** Closed solid with a flat base. XYZ files keep their extent but are shifted to the origin. */
-export function toSTL({ nx, ny, dx, zb, x0 = 0, y0 = 0, base }) {
-  let lo = Infinity;
-  for (const v of zb) if (v < lo) lo = v;
-  const zBase = lo - base;
-  const count = 4 * (nx - 1) * (ny - 1) + 4 * (nx - 1) + 4 * (ny - 1);
-  const view = new DataView(new ArrayBuffer(84 + 50 * count));
-  view.setUint32(80, count, true);
-  let o = 84;
-  const tri = (a, b, c) => {
-    const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2], vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2];
-    let n = [uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx];
-    const l = Math.hypot(...n) || 1;
-    n = n.map((q) => q / l);
-    for (const q of [n, a, b, c]) for (const w of q) { view.setFloat32(o, w, true); o += 4; }
-    o += 2;
-  };
-  const P = (i, j, low) => [x0 + (i + 0.5) * dx, y0 + (j + 0.5) * dx, low ? zBase : zb[i + j * nx]];
-  for (let j = 0; j < ny - 1; j++) for (let i = 0; i < nx - 1; i++) {
-    tri(P(i, j), P(i + 1, j), P(i + 1, j + 1)); tri(P(i, j), P(i + 1, j + 1), P(i, j + 1));
-    tri(P(i, j, 1), P(i + 1, j + 1, 1), P(i + 1, j, 1)); tri(P(i, j, 1), P(i, j + 1, 1), P(i + 1, j + 1, 1));
-  }
-  const wall = (a, b) => { tri(P(...a, 1), P(...b, 1), P(...b)); tri(P(...a, 1), P(...b), P(...a)); };
-  for (let i = 0; i < nx - 1; i++) { wall([i, 0], [i + 1, 0]); wall([i + 1, ny - 1], [i, ny - 1]); }
-  for (let j = 0; j < ny - 1; j++) { wall([nx - 1, j], [nx - 1, j + 1]); wall([0, j + 1], [0, j]); }
-  return new Blob([view.buffer], { type: 'model/stl' });
 }

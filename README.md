@@ -23,8 +23,17 @@ assessment.
 - Interventions can be drawn into the running river: revetment, sleeping
   (buried) reinforcement, removal of protection, groyne, rock, dead wood, bed
   sill, dike, new channel, gravel deposit, willows.
+- Any Swiss river up to 5 km: draw an outline on the national map. Terrain,
+  surveyed riverbed, bank protection, discharge and floods are loaded live.
+- Geometry as intervention: blocks, piers, ramps or STL, OBJ, PLY and 3DM files,
+  as solid body, loose material or excavation.
+- Cells down to 0.1 m, at most 1.6 million of them.
+- Perspective or orthographic top view; the terrain can be hidden to show the
+  flows only.
+- Film (WebM, PNG sequence) of 3D view and section with transparent background.
+- Export for Rhino (3DM, OBJ, on request in LV95) and 3D printing (closed STL).
 - Output: erosion/deposition map, origin of the sediment (bed or bank),
-  cross-section, sediment balance, reach of the water, history, STL and PNG.
+  cross-section, sediment balance, reach of the water, history.
 
 ## Physical model
 
@@ -56,9 +65,25 @@ Zeller, Stimberg & Voermanek, *Fluss.Raum.Entwerfen / River.Space.Design*
 (Birkhäuser). How they become groynes, openings and channels of a certain size is
 an interpretation made for this tool.
 
+## Data for Swiss rivers
+
+| What | Source | If missing |
+| --- | --- | --- |
+| Terrain | swissALTI3D 0.5 m / 2 m, swisstopo | – |
+| River line | swissTLM3D, swisstopo | – |
+| Riverbed | cross-sections of the FOEN river survey, `data.bafu.admin.ch/api` | depth from mean discharge, slope and width |
+| Mean and present discharge | nearest FOEN station on the same river, scaled by catchment area | FOEN model of mean discharge, else 30 l/s per km² |
+| HQ2 – HQ100 | Gumbel fit (L-moments) to the yearly peaks of that station, scaled by area^0.75. Own calculation, not the official FOEN statistics | HQ100 = 5 · area^(2/3), rough |
+| Bank protection | riprap in the survey, else FOEN eco-morphology | none |
+| Grain size | not available: size that gives a Shields number of 0.08 at HQ2 | – |
+
+The surveyed depth below the water level is subtracted from the terrain model,
+which shows the water surface on the day of the flight.
+
 ## Tests
 
 ```
+npm install
 node --test tests/sim.test.mjs
 ```
 
@@ -68,8 +93,12 @@ node --test tests/sim.test.mjs
 | Sediment carried by the particles | within 1 % of the Wong & Parker capacity |
 | Sediment volume, all scales | conserved, relative error below 1e-8 |
 | Bend | outer side erodes, inner side builds up |
-| Banks | revetments hold; 15 Pa cohesion cuts the loss from 12 600 to 3 700 m³ |
+| Banks | revetments hold; 15 Pa cohesion cuts the loss from 12 600 to 4 100 m³ |
 | No sediment from upstream | the bed cuts down |
+| Free outline | 91 of 90 m³/s leave at the outlet |
+| Placed geometry | solid stays, loose gravel is carried away |
+| STL for printing | closed solid |
+| 930 000 cells of 0.1 m | stable, about 50 ms per step |
 
 These tests check the equations and the volume balance. They do not compare the
 model with a measured river.
@@ -81,10 +110,15 @@ model with a measured river.
 | `src/sim.js` | physics, no dependencies, also runs in Node |
 | `src/scenes.js` | presets, reach geometry, design strategies |
 | `src/worker.js` | runs the physics outside the interface thread |
-| `src/terrain.js` | terrain import, STL export |
+| `src/swiss.js`, `src/map.js` | Swiss data and the map window |
+| `src/terrain.js` | terrain import |
+| `src/models.js` | placed geometry, 3DM, OBJ and STL |
+| `src/capture.js` | film and images |
 | `src/view.js`, `src/app.js` | 3D view, interface |
 | `example/kandersteg-grid.*` | 5 m height grid from the Debris Flow Simulator |
 | `vendor/` | three.js r160 (MIT licence) |
+
+Loaded on demand from jsDelivr: geotiff.js for Swiss terrain, rhino3dm for 3DM files.
 
 ## Run locally
 

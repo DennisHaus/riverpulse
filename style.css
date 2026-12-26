@@ -735,3 +735,40 @@ button:disabled { opacity: 0.35; cursor: default; }
   font-variant-numeric: tabular-nums;
   text-align: right;
 }
+
+/* Swiss river map */
+.map-dialog {
+  width: min(1080px, 94vw); height: min(820px, 92vh); padding: 0; margin: auto;
+  border: 1px solid var(--border-light); background: #050505; color: #fff;
+}
+.map-dialog[open] { display: flex; flex-direction: column; }
+.map-dialog::backdrop { background: rgba(0, 0, 0, 0.72); }
+.map-dialog button, .map-dialog select, .map-dialog input[type="search"], .map-dialog input[type="number"] {
+  width: auto; min-height: 30px; padding: 5px 9px; border: 1px solid var(--border-light); border-radius: 0; background: #111; color: #fff;
+  font: 650 10px Inter, system-ui, sans-serif; letter-spacing: 0.05em;
+}
+.map-dialog select { max-width: 210px; }
+.map-dialog label { font-size: 10px; font-weight: 650; letter-spacing: 0.05em; color: #ccc; }
+.map-head, .map-row, .map-layers { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 10px 12px; }
+.map-head b { font-size: 13px; letter-spacing: 0.04em; margin-right: 6px; }
+.map-head input { flex: 1; min-width: 150px; }
+.map-body { position: relative; flex: 1; min-height: 0; }
+.map-body canvas { width: 100%; height: 100%; display: block; cursor: crosshair; touch-action: none; }
+.map-hits { position: absolute; top: 0; left: 12px; max-width: 420px; display: grid; }
+.map-hits button { text-align: left; }
+.map-zoom { position: absolute; top: 12px; right: 12px; display: grid; gap: 4px; }
+.map-zoom button { width: 32px; font-size: 15px; }
+.map-credit { position: absolute; right: 8px; bottom: 6px; font-size: 10px; color: #111; background: rgba(255,255,255,.7); padding: 1px 5px; }
+.map-layers { padding: 8px 12px 0; gap: 14px; }
+.map-layers label { display: flex; align-items: center; gap: 6px; }
+.map-info { padding: 9px 12px 0; font-size: 10px; font-weight: 650; letter-spacing: 0.05em; line-height: 1.5; color: #ff9a6b; min-height: 32px; }
+.map-row .map-go { margin-left: auto; background: #eee; color: #000; padding: 5px 18px; }
+.map-row .map-go:disabled { background: #111; color: #fff; }
+
+#scaleBar {
+  position: absolute; right: 18px; bottom: 182px; z-index: 10; padding-bottom: 4px; border-bottom: 2px solid #fff;
+  border-left: 1px solid #fff; border-right: 1px solid #fff; color: #fff; font-size: 10px; font-weight: 700; text-align: center; white-space: nowrap; pointer-events: none;
+}
+#swissButton { border-color: #fff; }
+.button-row > button:only-child { grid-column: 1 / -1; }
+#swissNote div { margin-top: 6px; }

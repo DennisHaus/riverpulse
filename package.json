@@ -1,1 +1,11 @@
-{"type":"module"}
+{
+  "name": "riverpulse",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test tests/sim.test.mjs"
+  },
+  "devDependencies": {
+    "three": "0.160.0"
+  }
+}

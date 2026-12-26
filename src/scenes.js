@@ -42,7 +42,7 @@ export const SCENES = {
   }
 };
 
-export const CELLS = { coarse: 11000, standard: 22000, fine: 46000 };
+export const CELLS = { coarse: 11000, standard: 22000, fine: 46000, veryfine: 180000 };
 
 function hash(i, j, seed) {
   let h = Math.imul(i, 374761393) + Math.imul(j, 668265263) + Math.imul(seed, 974711);

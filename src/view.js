@@ -8,6 +8,7 @@ export const COLOURS = {
   meadow: [0.27, 0.30, 0.25], planted: [0.20, 0.36, 0.20], gravel: [0.60, 0.57, 0.52], soil: [0.36, 0.32, 0.27],
   [STRUCT.REVETMENT]: [0.93, 0.93, 0.93], [STRUCT.DIKE]: [0.93, 0.93, 0.93], [STRUCT.SLEEPING]: [0.72, 0.60, 0.90],
   [STRUCT.GROYNE]: [0.97, 0.94, 0.80], [STRUCT.ROCK]: [0.80, 0.80, 0.82], [STRUCT.WOOD]: [0.62, 0.40, 0.22], [STRUCT.SILL]: [0.85, 0.85, 0.85],
+  [STRUCT.BODY]: [0.86, 0.90, 0.96],
   up: [0.294, 0.557, 0.910], down: [0.882, 0.365, 0.365], bed: [0.97, 0.85, 0.55], bank: [1.0, 0.36, 0.10],
   flood: [0.45, 0.85, 0.92], reworked: [1.0, 0.62, 0.25]
 };
@@ -37,11 +38,22 @@ export class View {
     container.prepend(this.renderer.domElement);
     this.canvas = this.renderer.domElement;
     this.scene = new THREE.Scene();
-    this.camera = new THREE.PerspectiveCamera(36, 1, 0.1, 2000);
-    this.controls = new OrbitControls(this.camera, this.canvas);
-    this.controls.enableDamping = true;
-    this.controls.dampingFactor = 0.12;
-    this.controls.maxPolarAngle = Math.PI * 0.495;
+    this.perspective = new THREE.PerspectiveCamera(36, 1, 0.1, 2000);
+    this.flat = new THREE.OrthographicCamera(-50, 50, 50, -50, 0.1, 2000);
+    this.orbit = new OrbitControls(this.perspective, this.canvas);
+    this.orbit.maxPolarAngle = Math.PI * 0.495;
+    // Straight down, without perspective: the left button pans.
+    this.plan = new OrbitControls(this.flat, this.canvas);
+    this.plan.enableRotate = false;
+    this.plan.minPolarAngle = this.plan.maxPolarAngle = 0;
+    this.plan.mouseButtons = { LEFT: THREE.MOUSE.PAN, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.PAN };
+    this.plan.touches = { ONE: THREE.TOUCH.PAN, TWO: THREE.TOUCH.DOLLY_PAN };
+    for (const c of [this.orbit, this.plan]) {
+      c.enableDamping = true; c.dampingFactor = 0.12;
+      c.addEventListener('change', () => { this.dirty = true; });
+    }
+    this.camera = this.perspective; this.controls = this.orbit; this.plan.enabled = false;
+    this.showGround = true;
     this.scene.add(new THREE.HemisphereLight(0xffffff, 0x777777, 1.7));
     const sun = new THREE.DirectionalLight(0xffffff, 2.3);
     sun.position.set(-60, 55, -45);
@@ -50,7 +62,6 @@ export class View {
     this.scene.add(this.group);
     this.exaggeration = 2;
     this.dirty = true;
-    this.controls.addEventListener('change', () => { this.dirty = true; });
     new ResizeObserver(() => this.resize()).observe(container);
     this.resize();
   }
@@ -59,9 +70,24 @@ export class View {
     const w = this.container.clientWidth, h = this.container.clientHeight;
     if (!w || !h) return;
     this.renderer.setSize(w, h, false);
-    this.camera.aspect = w / h;
-    this.camera.updateProjectionMatrix();
+    this.perspective.aspect = w / h;
+    this.perspective.updateProjectionMatrix();
+    const half = this.flat.top;
+    this.flat.left = (-half * w) / h; this.flat.right = (half * w) / h;
+    this.flat.updateProjectionMatrix();
     this.dirty = true;
+  }
+
+  /** Render with more pixels than the screen shows, for film and images. */
+  setWidth(pixels) {
+    const w = this.container.clientWidth;
+    this.renderer.setPixelRatio(pixels ? pixels / w : Math.min(devicePixelRatio, 2));
+    this.resize();
+  }
+
+  /** Metres per screen pixel in the top view. */
+  get metresPerPixel() {
+    return (this.flat.right - this.flat.left) / this.flat.zoom / this.container.clientWidth / this.k;
   }
 
   render() {
@@ -72,23 +98,37 @@ export class View {
   }
 
   /** Set up the geometry for a new grid. */
-  build({ nx, ny, dx, zb, channelDepth, maxParcels, tracers }) {
+  build({ nx, ny, dx, zb, channelDepth, maxParcels, tracers, outside = null, plain = null, columns = false, angle = 0 }) {
     for (const o of [...this.group.children]) { this.group.remove(o); o.geometry?.dispose(); o.material?.dispose(); }
-    Object.assign(this, { nx, ny, dx, channelDepth });
+    Object.assign(this, { nx, ny, dx, channelDepth, outside, plain, columns, angle });
+    this.group.rotation.y = angle;
+    this.bodies = null; this.ghost = null;
     const n = nx * ny;
     this.k = SIZE / Math.max(nx * dx, ny * dx);
     let lo = Infinity, hi = -Infinity;
-    for (const z of zb) { if (z < lo) lo = z; if (z > hi) hi = z; }
+    zb.forEach((z, c) => { if (outside?.[c]) return; if (z < lo) lo = z; if (z > hi) hi = z; });
     this.zRef = lo;
     this.relief = hi - lo;
     this.base = Math.max(2.5 * channelDepth, 0.03 * this.relief);
 
-    const index = new Uint32Array(6 * (nx - 1) * (ny - 1));
+    const quad = (i, j) => {
+      if (i < 0 || j < 0 || i >= nx - 1 || j >= ny - 1) return false;
+      const a = i + j * nx;
+      return !outside || !(outside[a] | outside[a + 1] | outside[a + nx] | outside[a + nx + 1]);
+    };
     let o = 0;
+    let index = new Uint32Array(6 * (nx - 1) * (ny - 1));
+    const rim = []; // edges of the block, for its vertical faces
     for (let j = 0; j < ny - 1; j++) for (let i = 0; i < nx - 1; i++) {
+      if (!quad(i, j)) continue;
       const a = i + j * nx, b = a + 1, c = a + nx, d = c + 1;
-      index.set([a, b, d, a, d, c], o); o += 6;
+      index[o] = a; index[o + 1] = b; index[o + 2] = d; index[o + 3] = a; index[o + 4] = d; index[o + 5] = c; o += 6;
+      if (!quad(i, j - 1)) rim.push(a, b);
+      if (!quad(i + 1, j)) rim.push(b, d);
+      if (!quad(i, j + 1)) rim.push(d, c);
+      if (!quad(i - 1, j)) rim.push(c, a);
     }
+    index = index.slice(0, o);
     const position = () => {
       const p = new Float32Array(3 * n);
       for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
@@ -113,21 +153,16 @@ export class View {
     }));
     this.water.renderOrder = 1;
 
-    // Vertical cut faces around the block.
-    const ring = [];
-    for (let i = 0; i < nx; i++) ring.push(i);
-    for (let j = 1; j < ny; j++) ring.push(nx - 1 + j * nx);
-    for (let i = nx - 2; i >= 0; i--) ring.push(i + (ny - 1) * nx);
-    for (let j = ny - 2; j >= 0; j--) ring.push(j * nx);
-    this.ring = ring;
+    // Vertical cut faces around the block, one quad per edge.
+    this.rim = Uint32Array.from(rim);
     const skirt = new THREE.BufferGeometry();
-    const sp = new Float32Array(6 * ring.length), si = [];
-    ring.forEach((c, q) => {
-      const x = this.X(((c % nx) + 0.5) * dx), z = this.Z((Math.floor(c / nx) + 0.5) * dx);
-      sp[6 * q] = sp[6 * q + 3] = x; sp[6 * q + 2] = sp[6 * q + 5] = z;
-      if (q) si.push(2 * q - 2, 2 * q - 1, 2 * q, 2 * q, 2 * q - 1, 2 * q + 1);
+    const sp = new Float32Array(6 * rim.length), si = new Uint32Array(3 * rim.length);
+    rim.forEach((c, q) => {
+      sp[6 * q] = sp[6 * q + 3] = this.X(((c % nx) + 0.5) * dx);
+      sp[6 * q + 2] = sp[6 * q + 5] = this.Z((Math.floor(c / nx) + 0.5) * dx);
+      if (q % 2) si.set([2 * q - 2, 2 * q - 1, 2 * q, 2 * q, 2 * q - 1, 2 * q + 1], 3 * (q - 1));
     });
-    attr(skirt, 'position', sp, 3); skirt.setIndex(si);
+    attr(skirt, 'position', sp, 3); skirt.setIndex(new THREE.BufferAttribute(si, 1));
     this.skirt = new THREE.Mesh(skirt, new THREE.MeshBasicMaterial({ color: 0x1c1a18, side: THREE.DoubleSide }));
 
     const points = new THREE.BufferGeometry();
@@ -158,19 +193,33 @@ export class View {
   Z(y) { return -(y - 0.5 * this.ny * this.dx) * this.k; }
   Y(z) { return (z - this.zRef) * this.k * this.exaggeration; }
 
-  fit(top = false) {
+  /** mode: 'perspective' or 'top' (orthographic). northUp turns the map to the north. */
+  fit(mode = 'perspective', northUp = true) {
+    this.mode = mode;
     const w = this.nx * this.dx * this.k, d = this.ny * this.dx * this.k;
-    const aspect = this.camera.aspect;
-    const t = Math.tan((this.camera.fov * Math.PI) / 360);
-    const y = this.Y(this.zRef + 0.4 * Math.min(this.relief, 0.3 * SIZE / this.k));
-    this.controls.target.set(0, y, top ? 0 : 0.17 * d);
+    const aspect = this.container.clientWidth / Math.max(1, this.container.clientHeight);
+    const top = mode === 'top';
+    this.camera = top ? this.flat : this.perspective;
+    this.controls = top ? this.plan : this.orbit;
+    this.plan.enabled = top; this.orbit.enabled = !top;
     if (top) {
-      const r = Math.max(w / aspect, d) / (2 * t) * 1.12;
-      this.camera.position.set(0, y + r, 0.01);
+      const a = northUp ? this.angle : 0, c = Math.abs(Math.cos(a)), s = Math.abs(Math.sin(a));
+      const W = w * c + d * s, H = w * s + d * c, turn = northUp ? 0 : this.angle;
+      this.flat.top = 0.5 * 1.06 * Math.max(H, W / aspect); this.flat.bottom = -this.flat.top;
+      this.flat.zoom = 1;
+      this.plan.target.set(0, 0, 0);
+      // A tiny offset tells the controls which way is up.
+      this.flat.position.set(1e-3 * Math.sin(turn), 600, 1e-3 * Math.cos(turn));
+      this.resize();
     } else {
-      const r = Math.max((w * 0.98) / (2 * t * aspect), (d * 1.0) / (2 * t)) + 0.42 * d;
-      const az = -0.24, el = 0.72;
-      this.camera.position.set(r * Math.cos(el) * Math.sin(az), y + r * Math.sin(el), r * Math.cos(el) * Math.cos(az));
+      const t = Math.tan((this.perspective.fov * Math.PI) / 360);
+      const y = this.Y(this.zRef + 0.4 * Math.min(this.relief, 0.3 * SIZE / this.k));
+      const r = Math.max((w * 0.98) / (2 * t * aspect), d / (2 * t)) + 0.42 * d;
+      const az = -0.24, el = 0.72, c = Math.cos(this.angle), s = Math.sin(this.angle);
+      const turned = (x, z) => [x * c + z * s, -x * s + z * c];
+      const [tx, tz] = turned(0, 0.17 * d), [px, pz] = turned(r * Math.cos(el) * Math.sin(az), r * Math.cos(el) * Math.cos(az));
+      this.orbit.target.set(tx, y, tz);
+      this.perspective.position.set(px, y + r * Math.sin(el), pz);
     }
     this.controls.update();
     this.dirty = true;
@@ -188,7 +237,8 @@ export class View {
     const r = this.canvas.getBoundingClientRect();
     const ray = new THREE.Raycaster();
     ray.setFromCamera(new THREE.Vector2(((event.clientX - r.left) / r.width) * 2 - 1, 1 - ((event.clientY - r.top) / r.height) * 2), this.camera);
-    const { origin, direction } = ray.ray;
+    const axis = new THREE.Vector3(0, 1, 0);
+    const origin = ray.ray.origin.applyAxisAngle(axis, -this.angle), direction = ray.ray.direction.applyAxisAngle(axis, -this.angle);
     const top = this.Y(this.zRef + this.relief) + 1;
     let t = direction.y < 0 ? Math.max(0, (top - origin.y) / direction.y) : 0;
     const L = this.nx * this.dx, W = this.ny * this.dx;
@@ -208,6 +258,44 @@ export class View {
       }
     }
     return null;
+  }
+
+  /** Placed geometry, drawn as it is. list: [{ triangles, mode }] in model metres. */
+  setBodies(list) {
+    if (this.bodies) { for (const m of this.bodies.children) { m.geometry.dispose(); m.material.dispose(); } this.group.remove(this.bodies); this.bodies = null; }
+    if (list.length) {
+      this.bodies = new THREE.Group();
+      for (const { triangles, mode } of list) {
+        if (mode === 'cut') continue;
+        const p = new Float32Array(triangles.length);
+        for (let k = 0; k < p.length; k += 3) { p[k] = this.X(triangles[k]); p[k + 1] = (triangles[k + 2] - this.zRef) * this.k; p[k + 2] = this.Z(triangles[k + 1]); }
+        const g = new THREE.BufferGeometry();
+        g.setAttribute('position', new THREE.BufferAttribute(p, 3)); g.computeVertexNormals();
+        this.bodies.add(new THREE.Mesh(g, new THREE.MeshLambertMaterial({ color: mode === 'loose' ? 0xa39b8f : 0xdde6f5, side: THREE.DoubleSide, flatShading: true, transparent: mode === 'loose', opacity: mode === 'loose' ? 0.25 : 1 })));
+      }
+      this.bodies.scale.y = this.exaggeration;
+      this.group.add(this.bodies);
+    }
+    this.dirty = true;
+  }
+
+  /** Preview of a centred body at the pointer; null removes it. */
+  setGhost(body, at) {
+    if (!body) { if (this.ghost) { this.group.remove(this.ghost); this.ghost.geometry.dispose(); this.ghost = null; this.dirty = true; } return; }
+    if (this.ghost?.userData.body !== body) {
+      this.setGhost(null);
+      const p = new Float32Array(body.length);
+      for (let k = 0; k < p.length; k += 3) { p[k] = body[k] * this.k; p[k + 1] = body[k + 2] * this.k; p[k + 2] = -body[k + 1] * this.k; }
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.BufferAttribute(p, 3)); g.computeVertexNormals();
+      this.ghost = new THREE.Mesh(g, new THREE.MeshLambertMaterial({ color: 0xffe45c, transparent: true, opacity: 0.65, side: THREE.DoubleSide }));
+      this.ghost.userData.body = body; this.ghost.renderOrder = 7;
+      this.group.add(this.ghost);
+    }
+    this.ghost.position.set(this.X(at.x), this.Y(at.z), this.Z(at.y));
+    this.ghost.rotation.y = at.turn;
+    this.ghost.scale.set(at.scale, at.scale * this.exaggeration, at.scale);
+    this.dirty = true;
   }
 
   drape(line, points, step = this.dx) {
@@ -256,6 +344,7 @@ export class View {
     const gp = this.ground.geometry.attributes.position, gc = this.ground.geometry.attributes.color;
     const p = gp.array, col = gc.array;
     const change = show.ground === 'change', origin = show.ground === 'origin';
+    if (this.bodies) this.bodies.scale.y = this.exaggeration;
     for (let c = 0; c < n; c++) {
       p[3 * c + 1] = this.Y(f.zb[c]);
       const s = f.struct[c];
@@ -285,7 +374,9 @@ export class View {
     this.normals(this.ground.geometry.attributes.normal, p);
 
     const sk = this.skirt.geometry.attributes.position, bottom = -this.base * this.k * this.exaggeration;
-    this.ring.forEach((c, q) => { sk.array[6 * q + 1] = p[3 * c + 1]; sk.array[6 * q + 4] = bottom; });
+    this.ground.visible = this.skirt.visible = this.showGround = show.terrain !== false;
+    if (this.bodies) this.bodies.visible = show.structures && this.showGround;
+    this.rim.forEach((c, q) => { sk.array[6 * q + 1] = p[3 * c + 1]; sk.array[6 * q + 4] = bottom; });
     sk.needsUpdate = true;
 
     // Water. Dry cells next to the river take over its level, so that the
@@ -298,6 +389,7 @@ export class View {
       for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
         const c = i + j * nx;
         let h = f.h[c], z = f.zb[c] + h, src = c;
+        if (h <= hd && !this.showGround) { y[3 * c + 1] = this.Y(z); a[4 * c + 3] = 0; continue; }
         if (h <= hd) {
           let s = 0, m = 0;
           for (let v = -1; v <= 1; v++) for (let u = -1; u <= 1; u++) {

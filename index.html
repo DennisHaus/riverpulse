@@ -17,6 +17,7 @@
     <section id="viewer">
       <div id="hint" class="overlay-box"></div>
       <div id="clock" class="overlay-box"><b id="clockTime">0 h</b><span id="clockFlow"></span></div>
+      <div id="scaleBar" class="hidden"></div>
       <div id="legends"></div>
       <div id="sectionPanel"><canvas id="sectionCanvas"></canvas></div>
     </section>
@@ -62,8 +63,16 @@
           <div class="details-body" id="panelDisplay"></div>
         </details>
         <details>
-          <summary>TERRAIN IMPORT / EXPORT</summary>
+          <summary>TERRAIN IMPORT</summary>
           <div class="details-body" id="panelTerrain"></div>
+        </details>
+        <details>
+          <summary>EXPORT 3D MODEL</summary>
+          <div class="details-body" id="panelExport"></div>
+        </details>
+        <details>
+          <summary>FILM AND IMAGES</summary>
+          <div class="details-body" id="panelFilm"></div>
         </details>
 
         <div class="button-row">
@@ -88,10 +97,13 @@
 
       <div id="dropZone" role="button" tabindex="0">DROP TERRAIN HERE<span>STL / PLY / OBJ / ASC / XYZ</span></div>
       <input id="fileInput" type="file" accept=".ply,.stl,.obj,.asc,.xyz,.txt,.csv" hidden>
+      <input id="bodyInput" type="file" accept=".stl,.obj,.ply,.3dm" hidden>
 
       <footer><span id="status">PAUSED</span><span id="particleCountStatus"></span></footer>
     </aside>
   </main>
+
+  <dialog id="mapDialog" class="map-dialog" aria-label="Choose a Swiss river"></dialog>
 
   <dialog id="descriptionDialog" class="description-dialog" aria-labelledby="descriptionTitle">
     <div class="description-dialog-inner">
@@ -147,6 +159,37 @@
           it with AS IT IS.</p>
         </section>
         <section>
+          <h3>Swiss rivers</h3>
+          <p>CHOOSE A SWISS RIVER opens the national map. Draw an outline of up to
+          5 km around a river. The tool then loads, live and without registration:</p>
+          <ul>
+            <li><strong>Terrain:</strong> swissALTI3D by swisstopo, 0.5 m grid (2 m for cells of 2 m and more).</li>
+            <li><strong>Riverbed:</strong> surveyed cross-sections of the FOEN where they exist, interpolated along the river. Elsewhere the depth is estimated from the mean discharge.</li>
+            <li><strong>Discharge:</strong> mean and present discharge of the nearest FOEN station on the same river, scaled by the catchment area.</li>
+            <li><strong>Floods:</strong> HQ2 to HQ100 calculated here from the yearly peaks of that station (Gumbel distribution). These are not the official FOEN values. Without a station they are a rough estimate from the catchment.</li>
+            <li><strong>Bank protection:</strong> riprap from the cross-section survey, otherwise the FOEN eco-morphology map (about 1997–2006).</li>
+          </ul>
+          <p>The text below the settings says which of these were found. Grain size is
+          always an estimate. The terrain model can be older or newer than the
+          riverbed survey.</p>
+        </section>
+        <section>
+          <h3>Resolution</h3>
+          <p>OWN CELL SIZE goes down to 0.1 m for terrain. The limit is 1.6 million
+          cells, about 120 × 120 m at 0.1 m or 5 km × 300 m at 1 m. Half the cell
+          size takes about eight times as long. The terrain data itself is 0.5 m;
+          finer cells are interpolated and help with banks and structures only.</p>
+        </section>
+        <section>
+          <h3>Export and film</h3>
+          <ul>
+            <li><strong>Rhino:</strong> 3DM or OBJ with terrain after and before, erosion, deposition, water and placed geometry in layers, on request in LV95.</li>
+            <li><strong>3D printing:</strong> closed STL in millimetres.</li>
+            <li><strong>Film:</strong> 3D view and section with transparent background, as WebM or as PNG sequence in equal steps of river time.</li>
+            <li><strong>Geometry:</strong> what you draw in Rhino on an exported terrain returns to its place with PLACE AT ITS OWN COORDINATES (same COORDINATES setting). STL and OBJ files are read with limited precision, so use LV95 MINUS A ROUND NUMBER.</li>
+          </ul>
+        </section>
+        <section>
           <h3>Colours</h3>
           <ul>
             <li><strong>Blue / red ground:</strong> deposition and erosion since the start.</li>
@@ -160,6 +203,7 @@
           <ul>
             <li><strong>Line tools:</strong> click to add points, double-click to finish, Esc to cancel. They also work while the river runs.</li>
             <li><strong>Rock:</strong> one click places one rock.</li>
+            <li><strong>Geometry:</strong> choose a shape or a file, then click. R turns it by 15°. Its upper surface becomes terrain, so water does not flow underneath bridges.</li>
             <li><strong>Undo / clear / reset:</strong> restart from the initial terrain with the remaining interventions.</li>
             <li><strong>Shift + click:</strong> moves the inflow on imported terrain.</li>
             <li><strong>Drag / right-drag / scroll:</strong> orbit, pan, zoom.</li>
@@ -188,6 +232,7 @@
             <li>Bedload in gravel: Wong &amp; Parker 2006, corrected Meyer-Peter &amp; Müller 1948; sand: Engelund &amp; Hansen 1967</li>
             <li>Pick-up and step length: Einstein 1950; grain velocity: Lajeunesse et al. 2010, <a href="https://doi.org/10.1029/2009JF001628">doi</a></li>
             <li>Side slope: Talmon et al. 1995; Baar et al. 2019; threshold on slopes: Soulsby 1997</li>
+            <li>Swiss data: swisstopo (swissALTI3D, swissTLM3D, national map); Federal Office for the Environment FOEN (river surveys, hydrological observations, eco-morphology, mean discharge, Aquaprotect)</li>
             <li>Bank approach for gravel: Vonwiller, Vetsch &amp; Boes 2018 (VAW, ETH Zurich), <a href="https://doi.org/10.3390/w10040508">doi</a></li>
           </ul>
         </section>
